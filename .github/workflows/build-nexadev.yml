@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/build-nexadev.yml'
       - 'README.md'
+      - 'nexadev-updated-source.zip'
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,7 +20,7 @@ jobs:
       - name: Extract NexaDev source archive
         run: |
           mkdir -p project
-          unzip -q nexadev-source.zip -d project
+          unzip -q nexadev-updated-source.zip -d project
           test -f project/nexadev/android/settings.gradle.kts
       - name: Set up Java
         uses: actions/setup-java@v4
