@@ -1,0 +1,31 @@
+
+/* Mobile navigation repair: drawer overlays the workspace and has a dismissible scrim. */
+.nav-scrim { display:none; }
+@media (max-width:680px) {
+  .nav-rail {
+    position:fixed; left:0; top:0; bottom:0;
+    width:min(310px,86vw); max-width:86vw;
+    z-index:42; transform:translateX(-105%);
+    visibility:hidden; pointer-events:none;
+    padding-top:max(22px,env(safe-area-inset-top));
+    transition:transform .22s ease,visibility .22s ease;
+  }
+  .nav-rail.open {
+    transform:translateX(0); visibility:visible; pointer-events:auto;
+  }
+  .nav-scrim {
+    display:block; position:fixed; inset:0; z-index:41;
+    border:0; border-radius:0; padding:0;
+    background:rgba(2,5,10,.68); opacity:0;
+    visibility:hidden; pointer-events:none;
+    transition:opacity .22s ease,visibility .22s ease;
+    backdrop-filter:blur(2px);
+  }
+  .nav-scrim.visible {
+    opacity:1; visibility:visible; pointer-events:auto;
+  }
+  .nav-rail .brand-lockup { padding-bottom:26px; }
+  .main-area { width:100%; min-width:0; overflow-x:clip; }
+  .workspace-grid,.workspace-heading,.editor-panel,.editor-wrap { min-width:0; }
+  .mobile-bottom-nav { z-index:30; }
+}
