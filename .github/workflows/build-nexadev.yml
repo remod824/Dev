@@ -1,0 +1,45 @@
+name: Build NexaDev APK
+on:
+  push:
+    paths:
+      - '.github/workflows/build-nexadev.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download available NexaDev source archive
+        run: |
+          curl -fL https://raw.githubusercontent.com/remod824/ww/main/nexadev-source.zip -o nexadev-source.zip
+          mkdir -p project
+          unzip -q nexadev-source.zip -d project
+          test -f project/nexadev/android/settings.gradle.kts
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android SDK platform
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build debug APK
+        working-directory: project/nexadev/android
+        run: gradle --no-daemon assembleDebug
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexadev-debug-apk
+          path: project/nexadev/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
