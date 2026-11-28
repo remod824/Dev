@@ -5,6 +5,7 @@ on:
       - '.github/workflows/build-nexadev.yml'
       - 'README.md'
       - 'nexadev-updated-source.zip'
+      - 'nexadev-overrides/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +23,12 @@ jobs:
           mkdir -p project
           unzip -q nexadev-updated-source.zip -d project
           test -f project/nexadev/android/settings.gradle.kts
+      - name: Apply mobile navigation fixes
+        run: |
+          cat nexadev-overrides/mobile-fixes.js >> project/nexadev/app.js
+          cat nexadev-overrides/mobile-fixes.js >> project/nexadev/android/app/src/main/assets/app.js
+          cat nexadev-overrides/mobile-fixes.css >> project/nexadev/styles.css
+          cat nexadev-overrides/mobile-fixes.css >> project/nexadev/android/app/src/main/assets/styles.css
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
