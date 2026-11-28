@@ -16,9 +16,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Download available NexaDev source archive
+      - name: Extract NexaDev source archive
         run: |
-          curl -fL https://raw.githubusercontent.com/remod824/ww/main/nexadev-source.zip -o nexadev-source.zip
           mkdir -p project
           unzip -q nexadev-source.zip -d project
           test -f project/nexadev/android/settings.gradle.kts
