@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/build-nexadev.yml'
+      - 'README.md'
   workflow_dispatch:
 permissions:
   contents: read
