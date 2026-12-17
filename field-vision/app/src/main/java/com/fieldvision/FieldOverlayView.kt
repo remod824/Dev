@@ -7,58 +7,38 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
-import android.os.SystemClock
 import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Camera overlay styled after a scientific radio-transmitter illustration:
- * glowing, expanding ellipsoidal wavefronts around a visual source point.
- *
- * The animation is illustrative. Phone Wi-Fi RSSI only modulates its appearance;
- * Android phones do not expose RF phase or a spatial radio-wave image.
+ * Animated RF field concept view. It uses measured Wi-Fi channel frequency and
+ * RSSI to parameterize a simplified propagation illustration. It does not
+ * measure RF phase, direction, or spatial field strength.
  */
 class FieldOverlayView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
-
-    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 11f * resources.displayMetrics.density
+    private val wave = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textSize = 12f * resources.displayMetrics.density
         setShadowLayer(5f, 0f, 1f, Color.BLACK)
     }
+    @Volatile private var magnetic = 0f
+    @Volatile private var rssi = -100
+    @Volatile private var frequency = 0
+    private val start = SystemClock.elapsedRealtime()
 
-    @Volatile private var magneticMicroTesla = 0f
-    @Volatile private var wifiRssiDbm = -100
-    @Volatile private var enhanced = true
-    private val startTimeMs = SystemClock.elapsedRealtime()
-
-    init {
-        // Needed for soft luminous strokes on devices where hardware shadow layers differ.
-        setLayerType(LAYER_TYPE_SOFTWARE, null)
-    }
-
-    fun updateReadings(magnetic: Float, wifi: Int) {
-        magneticMicroTesla = magnetic
-        wifiRssiDbm = wifi
+    fun updateReadings(magnetic: Float, wifi: Int, frequencyMhz: Int) {
+        this.magnetic = magnetic
+        rssi = wifi
+        frequency = frequencyMhz
         postInvalidateOnAnimation()
-    }
-
-    fun setEnhanced(value: Boolean) {
-        enhanced = value
-        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -66,93 +46,80 @@ class FieldOverlayView @JvmOverloads constructor(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-
         val d = resources.displayMetrics.density
-        val elapsed = (SystemClock.elapsedRealtime() - startTimeMs) / 1000f
-        val hasWifi = wifiRssiDbm > -100
-        val signal = if (hasWifi) ((wifiRssiDbm + 95f) / 60f).coerceIn(0.08f, 1f) else 0.18f
-        val magFactor = ((magneticMicroTesla - 45f) / 120f).coerceIn(-0.2f, 0.35f)
+        val t = (SystemClock.elapsedRealtime() - start) / 1000f
+        val hasReading = rssi > -100 && frequency > 0
+        val strength = if (hasReading) ((rssi + 95f) / 60f).coerceIn(0.08f, 1f) else 0.12f
+        val freqGHz = if (frequency > 0) frequency / 1000f else 2.4f
+        val wavelengthMeters = 299.792458f / frequency.coerceAtLeast(1)
+        val cycles = (2.1f + freqGHz * 0.65f).coerceIn(2.5f, 6f)
         val cx = w * 0.5f
-        val cy = h * 0.66f
-        val cycle = (elapsed * (0.20f + signal * 0.13f)) % 1f
-        val rings = if (enhanced) 12 else 7
+        val cy = h * 0.67f
 
-        // Soft blue aura around the apparent transmitter/source point.
-        val auraRadius = h * 0.23f
-        particlePaint.shader = RadialGradient(
-            cx, cy, auraRadius,
-            intArrayOf(Color.argb(95, 70, 190, 255), Color.argb(25, 30, 115, 230), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+        // Dark navy backdrop and central source glow.
+        canvas.drawColor(Color.rgb(3, 10, 23))
+        fill.shader = RadialGradient(
+            cx, cy, h * 0.48f,
+            intArrayOf(Color.argb(110, 22, 107, 173), Color.argb(42, 8, 48, 96), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, auraRadius, particlePaint)
-        particlePaint.shader = null
+        canvas.drawRect(0f, 0f, w, h, fill)
+        fill.shader = null
 
-        // Multiple expanding elliptical wavefronts, matching the reference image's
-        // broad horizontal lobes and bright nested arcs.
+        // Elliptical expanding wavefronts; RSSI controls visual intensity,
+        // measured center frequency controls the illustrative spatial period.
+        val rings = 15
+        val cycle = (t * (0.18f + strength * 0.22f) * cycles) % 1f
         for (i in 0 until rings) {
-            val phase = (cycle + i.toFloat() / rings) % 1f
-            val rx = w * (0.08f + phase * 0.91f)
-            val ry = h * (0.025f + phase * 0.43f)
-            val modulation = 1f + magFactor * 0.16f * sin(phase * PI.toFloat() * 2f)
-            val oval = android.graphics.RectF(
-                cx - rx, cy - ry * modulation,
-                cx + rx, cy + ry * modulation
-            )
-            val alpha = (35 + (1f - phase) * if (enhanced) 175 else 120).toInt().coerceIn(20, 220)
-            glowPaint.color = Color.argb(alpha / 2, 105, 205, 255)
-            glowPaint.strokeWidth = (7f + (1f - phase) * 13f) * d
-            glowPaint.setShadowLayer((8f + (1f - phase) * 17f) * d, 0f, 0f, Color.rgb(115, 210, 255))
-            canvas.drawOval(oval, glowPaint)
-
-            wavePaint.color = Color.argb(alpha, 185, 235, 255)
-            wavePaint.strokeWidth = (0.9f + (1f - phase) * 2.3f) * d
-            wavePaint.setShadowLayer((3f + (1f - phase) * 8f) * d, 0f, 0f, Color.rgb(120, 215, 255))
-            canvas.drawOval(oval, wavePaint)
+            val p = (cycle + i.toFloat() / rings) % 1f
+            val rx = w * (0.055f + p * 0.91f)
+            val ry = h * (0.025f + p * 0.47f)
+            val modulation = 1f + 0.035f * sin(t * 1.2f + i * 0.4f)
+            val oval = android.graphics.RectF(cx - rx, cy - ry * modulation, cx + rx, cy + ry * modulation)
+            val alpha = (30 + (1f - p) * (80f + strength * 125f)).toInt().coerceIn(25, 220)
+            glow.color = Color.argb(alpha / 2, 45, 164, 255)
+            glow.strokeWidth = (7f + (1f - p) * 13f) * d
+            glow.setShadowLayer((8f + (1f - p) * 16f) * d, 0f, 0f, Color.rgb(64, 180, 255))
+            canvas.drawOval(oval, glow)
+            wave.color = Color.argb(alpha, 190, 239, 255)
+            wave.strokeWidth = (0.8f + (1f - p) * 2.5f) * d
+            wave.setShadowLayer((3f + (1f - p) * 8f) * d, 0f, 0f, Color.rgb(110, 215, 255))
+            canvas.drawOval(oval, wave)
         }
-        glowPaint.clearShadowLayer()
-        wavePaint.clearShadowLayer()
+        wave.clearShadowLayer()
+        glow.clearShadowLayer()
 
-        // Fine interference-like ripples, animated outward from the source.
+        // Subtle wave-interference contour.
         for (band in 0..3) {
             val path = Path()
-            val radius = (elapsed * (0.12f + signal * 0.06f) + band * 0.23f) % 1f
-            val rx = w * (0.04f + radius * 0.88f)
-            val ry = h * (0.02f + radius * 0.39f)
+            val p = (t * 0.13f + band * 0.22f) % 1f
+            val rx = w * (0.06f + p * 0.86f)
+            val ry = h * (0.02f + p * 0.40f)
             for (step in 0..180) {
-                val angle = step / 180f * 2f * PI.toFloat()
-                val ripple = 1f + 0.025f * sin(angle * 5f + elapsed * 2f + band)
-                val x = cx + kotlin.math.cos(angle) * rx * ripple
-                val y = cy + sin(angle) * ry * ripple
+                val a = step / 180f * 2f * PI.toFloat()
+                val ripple = 1f + 0.018f * sin(a * cycles + t * 2f)
+                val x = cx + kotlin.math.cos(a) * rx * ripple
+                val y = cy + sin(a) * ry * ripple
                 if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            wavePaint.color = Color.argb(75, 100, 205, 255)
-            wavePaint.strokeWidth = 1.1f * d
-            canvas.drawPath(path, wavePaint)
+            wave.color = Color.argb(65, 75, 186, 255)
+            wave.strokeWidth = 1.1f * d
+            canvas.drawPath(path, wave)
         }
 
-        // Tiny floating particles add depth; decorative only.
-        for (i in 0 until 95) {
-            val x = ((i * 73f + elapsed * (8f + i % 7)) % w)
-            val y = ((i * 131f + elapsed * (4f + i % 5)) % h)
-            particlePaint.color = Color.argb(35 + (i % 5) * 13, 150, 215, 255)
-            canvas.drawCircle(x, y, (0.5f + (i % 3) * 0.35f) * d, particlePaint)
-        }
-
-        // Mark the illustrative source location; this is not a detected transmitter position.
-        particlePaint.color = Color.argb(220, 160, 235, 255)
-        canvas.drawCircle(cx, cy, 3.2f * d, particlePaint)
-
-        textPaint.textSize = 10f * d
-        canvas.drawText("FIELD VISION  •  WAVE PROPAGATION VIEW", 12f * d, 20f * d, textPaint)
+        fill.color = Color.rgb(173, 235, 255)
+        canvas.drawCircle(cx, cy, 3.2f * d, fill)
+        label.textSize = 10f * d
+        canvas.drawText("RF PROPAGATION MODEL", 14f * d, 22f * d, label)
         canvas.drawText(
-            "WI-FI RSSI  " + if (hasWifi) "$wifiRssiDbm dBm" else "NO SCAN DATA",
-            12f * d, 38f * d, textPaint
+            if (hasReading) "MEASURED INPUT  •  " + frequency + " MHz  •  " + rssi + " dBm" else "WAITING FOR WI-FI SCAN",
+            14f * d, 41f * d, label
         )
         canvas.drawText(
-            String.format(java.util.Locale.US, "MAGNETIC FIELD  %.1f µT", magneticMicroTesla),
-            12f * d, 56f * d, textPaint
+            String.format(java.util.Locale.US, "λ FREE SPACE ≈ %.3f m   |   B FIELD %.1f µT", wavelengthMeters, magnetic),
+            14f * d, 60f * d, label
         )
-        canvas.drawText("ILLUSTRATIVE WAVES • NOT DIRECT RF IMAGING", 12f * d, h - 12f * d, textPaint)
+        canvas.drawText("MODELLED WAVEFRONTS — NOT DIRECT RF IMAGING", 14f * d, h - 14f * d, label)
         postInvalidateOnAnimation()
     }
 }
