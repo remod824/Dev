@@ -23,3 +23,7 @@ From this directory run:
 gradle --no-daemon testDebugUnitTest assembleDebug
 ```
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
+
+
+## FIELD VISION 0.3 direction
+The primary screen is an RF research view, not a thermal camera. It displays measured Wi-Fi scan frequency and RSSI alongside a clearly-labelled propagation model. The phone cannot directly image radio waves or measure RF phase/spatial field geometry. Local AI enhancement runs only when a compatible TensorFlow Lite model is present and never changes raw measurements.
