@@ -28,6 +28,20 @@ jobs:
       - name: Install Android 36 packages
         run: |
           sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+      - name: Download offline ESRGAN model
+        working-directory: field-vision
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets /tmp/esrgan-model
+          curl -fL --retry 3 \
+            "https://www.kaggle.com/models/kaggle/esrgan-tf2/TfLite/esrgan-tf2/1/download/" \
+            -o /tmp/esrgan-model/esrgan.tar.gz
+          tar -xzf /tmp/esrgan-model/esrgan.tar.gz -C /tmp/esrgan-model
+          MODEL="$(find /tmp/esrgan-model -type f -name '*.tflite' | head -n 1)"
+          test -n "$MODEL"
+          cp "$MODEL" app/src/main/assets/esrgan.tflite
+          test -s app/src/main/assets/esrgan.tflite
+          ls -lh app/src/main/assets/esrgan.tflite
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
