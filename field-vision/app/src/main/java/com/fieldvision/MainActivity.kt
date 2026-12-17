@@ -1,11 +1,14 @@
 package com.fieldvision
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -15,6 +18,7 @@ import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -38,6 +42,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var wifiDbm = -100
     private var enhanced = true
     private var receiverRegistered = false
+    @Volatile private var aiEnhancer: LocalAiEnhancer? = null
+    @Volatile private var aiLoading = false
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result[Manifest.permission.CAMERA] == true) startCamera()
@@ -90,21 +96,60 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         panel.addView(metrics)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         actions.addView(action("SCAN") { scanWifi() }, LinearLayout.LayoutParams(0, 48, 1f))
-        actions.addView(action("ENHANCE") {
-            enhanced = !enhanced; overlay.setEnhanced(enhanced)
-            Toast.makeText(this, if (enhanced) "Contour clarity increased" else "Standard contour mode", Toast.LENGTH_SHORT).show()
-        }, LinearLayout.LayoutParams(0, 48, 1f))
+        actions.addView(action("AI ENHANCE") { enhanceMapWithAi() }, LinearLayout.LayoutParams(0, 48, 1f))
         actions.addView(action("SENSORS") {
             val available = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null
             Toast.makeText(this, if (available) "Magnetometer available" else "Magnetometer unavailable", Toast.LENGTH_SHORT).show()
         }, LinearLayout.LayoutParams(0, 48, 1f))
         panel.addView(actions)
         panel.addView(TextView(this).apply {
-            text = "PHONE-ONLY PROTOTYPE • CONTOURS VISUALIZE SENSOR VALUES; THEY ARE NOT DIRECT RADIO-WAVE MEASUREMENTS."
+            text = "PHONE-ONLY PROTOTYPE • ANIMATED WAVES ARE AN ILLUSTRATION; SENSOR VALUES ARE REAL PHONE READINGS."
             setTextColor(Color.rgb(165, 185, 220)); textSize = 10f; setPadding(2, 8, 2, 0)
         })
         root.addView(panel, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
+    }
+
+    private fun enhanceMapWithAi() {
+        if (aiLoading) return
+        if (overlay.width <= 0 || overlay.height <= 0) {
+            Toast.makeText(this, "Map is not ready yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        aiLoading = true
+        Toast.makeText(this, "Loading local AI model…", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val engine = aiEnhancer ?: LocalAiEnhancer(this).also { aiEnhancer = it }
+                val inputBitmap = Bitmap.createBitmap(overlay.width, overlay.height, Bitmap.Config.ARGB_8888)
+                overlay.draw(Canvas(inputBitmap))
+                val output = engine.enhance(inputBitmap)
+                runOnUiThread {
+                    aiLoading = false
+                    if (output == null) {
+                        Toast.makeText(this, "AI model unavailable or incompatible", Toast.LENGTH_LONG).show()
+                    } else {
+                        val image = ImageView(this).apply {
+                            setImageBitmap(output)
+                            adjustViewBounds = true
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            setPadding(8, 8, 8, 8)
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("FIELD VISION • LOCAL AI")
+                            .setMessage("Offline ESRGAN enhancement of the rendered map. Sensor measurements remain unchanged.")
+                            .setView(image)
+                            .setPositiveButton("CLOSE", null)
+                            .show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    aiLoading = false
+                    Toast.makeText(this, "AI error: " + (e.localizedMessage ?: "unknown"), Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun metric(value: String) = TextView(this).apply {
@@ -177,6 +222,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     override fun onPause() { sensorManager.unregisterListener(this); super.onPause() }
     override fun onDestroy() {
         if (receiverRegistered) unregisterReceiver(wifiReceiver)
+        aiEnhancer?.close()
         super.onDestroy()
     }
 }
