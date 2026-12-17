@@ -1,178 +1,158 @@
 package com.fieldvision
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
+import androidx.camera.core.CameraSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import java.util.Locale
 
 class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var previewView: PreviewView
     private lateinit var overlay: FieldOverlayView
     private lateinit var sensorManager: SensorManager
     private lateinit var wifiManager: WifiManager
-    private lateinit var magneticText: TextView
-    private lateinit var wifiText: TextView
+    private lateinit var signalValue: TextView
+    private lateinit var frequencyValue: TextView
+    private lateinit var networkCount: TextView
+    private lateinit var networkList: LinearLayout
+    private lateinit var aiStatus: TextView
     private var magnetic = 0f
     private var wifiDbm = -100
-    private var enhanced = true
+    private var frequencyMhz = 0
+    private var networks: List<ScanResult> = emptyList()
     private var receiverRegistered = false
     @Volatile private var aiEnhancer: LocalAiEnhancer? = null
     @Volatile private var aiLoading = false
 
-    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result[Manifest.permission.CAMERA] == true) startCamera()
-        if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true) scanWifi()
-        updateReadings()
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (it[Manifest.permission.CAMERA] == true) startCamera()
+        refreshWifi()
     }
-
     private val wifiReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            try {
-                wifiDbm = wifiManager.scanResults.maxOfOrNull { it.level } ?: -100
-            } catch (_: SecurityException) { wifiDbm = -100 }
-            updateReadings()
-        }
+        override fun onReceive(context: Context?, intent: android.content.Intent?) { refreshWifi() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(5, 12, 38)
-        window.navigationBarColor = Color.rgb(5, 12, 38)
+        window.statusBarColor = Color.rgb(5, 9, 20)
+        window.navigationBarColor = Color.rgb(5, 9, 20)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         buildUi()
         ContextCompat.registerReceiver(this, wifiReceiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
-        requestPermissionsIfNeeded()
+        requestPermissions()
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(5, 12, 38)) }
-        val header = TextView(this).apply {
-            text = "FIELD VISION     •     LIVE SCAN"; setTextColor(Color.WHITE); textSize = 19f
-            gravity = Gravity.CENTER_VERTICAL; setPadding(18, 18, 18, 14); setBackgroundColor(Color.rgb(8, 24, 69))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(5, 9, 20))
+            setPadding(16, 8, 16, 10)
         }
-        root.addView(header, LinearLayout.LayoutParams(-1, 58))
-        val frame = android.widget.FrameLayout(this)
-        previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.PERFORMANCE }
-        overlay = FieldOverlayView(this)
-        frame.addView(previewView, android.widget.FrameLayout.LayoutParams(-1, -1))
-        frame.addView(overlay, android.widget.FrameLayout.LayoutParams(-1, -1))
-        root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 12, 16, 12); setBackgroundColor(Color.rgb(9, 23, 65)) }
-        panel.addView(TextView(this).apply { text = "LIVE SENSOR READINGS"; setTextColor(Color.rgb(150, 195, 255)); textSize = 12f })
-        val metrics = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        magneticText = metric("MAGNETIC FIELD\nWaiting…")
-        wifiText = metric("WI-FI SIGNAL\nNo data")
-        metrics.addView(magneticText, LinearLayout.LayoutParams(0, 72, 1f).apply { rightMargin = 6 })
-        metrics.addView(wifiText, LinearLayout.LayoutParams(0, 72, 1f).apply { leftMargin = 6 })
-        panel.addView(metrics)
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        actions.addView(action("SCAN") { scanWifi() }, LinearLayout.LayoutParams(0, 48, 1f))
-        actions.addView(action("AI ENHANCE") { enhanceMapWithAi() }, LinearLayout.LayoutParams(0, 48, 1f))
-        actions.addView(action("SENSORS") {
-            val available = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null
-            Toast.makeText(this, if (available) "Magnetometer available" else "Magnetometer unavailable", Toast.LENGTH_SHORT).show()
-        }, LinearLayout.LayoutParams(0, 48, 1f))
-        panel.addView(actions)
-        panel.addView(TextView(this).apply {
-            text = "PHONE-ONLY PROTOTYPE • ANIMATED WAVES ARE AN ILLUSTRATION; SENSOR VALUES ARE REAL PHONE READINGS."
-            setTextColor(Color.rgb(165, 185, 220)); textSize = 10f; setPadding(2, 8, 2, 0)
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(TextView(this).apply {
+            text = "FIELD / VISION"; setTextColor(Color.WHITE); textSize = 21f
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+            letterSpacing = 0.08f
+        }, LinearLayout.LayoutParams(0, 54, 1f))
+        header.addView(TextView(this).apply {
+            text = "RF LAB  •  BETA"; setTextColor(Color.rgb(91, 207, 255)); textSize = 10f
+            setPadding(10, 7, 10, 7); setBackgroundColor(Color.rgb(13, 37, 57))
         })
-        root.addView(panel, LinearLayout.LayoutParams(-1, -2))
+        root.addView(header)
+
+        val hero = android.widget.FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(7, 24, 46), Color.rgb(3, 10, 23))
+            ).apply { cornerRadius = 24f }
+            clipToOutline = true
+        }
+        previewView = PreviewView(this).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+        }
+        overlay = FieldOverlayView(this)
+        hero.addView(previewView, android.widget.FrameLayout.LayoutParams(-1, -1))
+        hero.addView(overlay, android.widget.FrameLayout.LayoutParams(-1, -1))
+        root.addView(hero, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 8; bottomMargin = 12 })
+
+        root.addView(TextView(this).apply {
+            text = "LIVE RF MEASUREMENTS"; setTextColor(Color.rgb(119, 190, 225))
+            textSize = 11f; letterSpacing = 0.12f
+        })
+        val metrics = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        signalValue = metricCard("SIGNAL LEVEL", "Waiting…")
+        frequencyValue = metricCard("CENTER FREQUENCY", "— MHz")
+        networkCount = metricCard("ACCESS POINTS", "0 found")
+        metrics.addView(signalValue, LinearLayout.LayoutParams(0, 76, 1f).apply { rightMargin = 5; topMargin = 8 })
+        metrics.addView(frequencyValue, LinearLayout.LayoutParams(0, 76, 1f).apply { leftMargin = 5; rightMargin = 5; topMargin = 8 })
+        metrics.addView(networkCount, LinearLayout.LayoutParams(0, 76, 1f).apply { leftMargin = 5; topMargin = 8 })
+        root.addView(metrics)
+
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        controls.addView(action("SCAN WI-FI") { scanWifi() }, LinearLayout.LayoutParams(0, 48, 1f).apply { rightMargin = 5; topMargin = 10 })
+        controls.addView(action("LOCAL AI") { runLocalAiStatus() }, LinearLayout.LayoutParams(0, 48, 1f).apply { leftMargin = 5; rightMargin = 5; topMargin = 10 })
+        controls.addView(action("CAMERA") { startCamera() }, LinearLayout.LayoutParams(0, 48, 1f).apply { leftMargin = 5; topMargin = 10 })
+        root.addView(controls)
+
+        aiStatus = TextView(this).apply {
+            text = "LOCAL AI: checking model…"; setTextColor(Color.rgb(139, 158, 181))
+            textSize = 11f; setPadding(2, 8, 2, 4)
+        }
+        root.addView(aiStatus)
+        root.addView(TextView(this).apply {
+            text = "DETECTED NETWORKS"; setTextColor(Color.rgb(119, 190, 225))
+            textSize = 11f; letterSpacing = 0.12f; setPadding(0, 8, 0, 5)
+        })
+        networkList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(networkList, LinearLayout.LayoutParams(-1, 100))
         setContentView(root)
     }
 
-    private fun enhanceMapWithAi() {
-        if (aiLoading) return
-        if (overlay.width <= 0 || overlay.height <= 0) {
-            Toast.makeText(this, "Map is not ready yet", Toast.LENGTH_SHORT).show()
-            return
+    private fun metricCard(label: String, value: String) = TextView(this).apply {
+        text = label + "\n" + value; setTextColor(Color.WHITE); textSize = 12f
+        setLineSpacing(5f, 1f); setPadding(10, 9, 6, 8)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(Color.rgb(13, 24, 42)); cornerRadius = 14f
+            setStroke(1, Color.rgb(27, 55, 78))
         }
-        aiLoading = true
-        Toast.makeText(this, "Loading local AI model…", Toast.LENGTH_SHORT).show()
-        Thread {
-            try {
-                val engine = aiEnhancer ?: LocalAiEnhancer(this).also { aiEnhancer = it }
-                val inputBitmap = Bitmap.createBitmap(overlay.width, overlay.height, Bitmap.Config.ARGB_8888)
-                overlay.draw(Canvas(inputBitmap))
-                val output = engine.enhance(inputBitmap)
-                runOnUiThread {
-                    aiLoading = false
-                    if (output == null) {
-                        Toast.makeText(this, "AI model unavailable or incompatible", Toast.LENGTH_LONG).show()
-                    } else {
-                        val image = ImageView(this).apply {
-                            setImageBitmap(output)
-                            adjustViewBounds = true
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                            setPadding(8, 8, 8, 8)
-                        }
-                        AlertDialog.Builder(this)
-                            .setTitle("FIELD VISION • LOCAL AI")
-                            .setMessage("Offline ESRGAN enhancement of the rendered map. Sensor measurements remain unchanged.")
-                            .setView(image)
-                            .setPositiveButton("CLOSE", null)
-                            .show()
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    aiLoading = false
-                    Toast.makeText(this, "AI error: " + (e.localizedMessage ?: "unknown"), Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
+    }
+    private fun action(label: String, tap: () -> Unit) = Button(this).apply {
+        text = label; textSize = 10f; isAllCaps = false; setTextColor(Color.WHITE)
+        backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(13, 87, 125))
+        setOnClickListener { tap() }
     }
 
-    private fun metric(value: String) = TextView(this).apply {
-        text = value; setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER_VERTICAL
-        setPadding(12, 8, 8, 8); setBackgroundColor(Color.rgb(22, 43, 101))
-    }
-
-    private fun action(name: String, onTap: () -> Unit) = Button(this).apply {
-        text = name; textSize = 11f; setTextColor(Color.WHITE)
-        setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(17, 91, 178)))
-        setOnClickListener { onTap() }
-    }
-
-    private fun requestPermissionsIfNeeded() {
+    private fun requestPermissions() {
         val missing = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
-        else missing.add(Manifest.permission.CAMERA)
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) scanWifi()
-        else missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
-        if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) missing.add(Manifest.permission.CAMERA)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray()) else { startCamera(); refreshWifi() }
     }
-
     private fun startCamera() {
+        if (!::previewView.isInitialized || ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
@@ -180,45 +160,81 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                 provider.unbindAll()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview)
-            } catch (e: Exception) {
-                Toast.makeText(this, "Camera unavailable: " + e.localizedMessage, Toast.LENGTH_LONG).show()
-            }
+            } catch (e: Exception) { Toast.makeText(this, "Camera error: " + e.localizedMessage, Toast.LENGTH_LONG).show() }
         }, ContextCompat.getMainExecutor(this))
     }
-
     private fun scanWifi() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "Grant location permission to read Wi-Fi scan results", Toast.LENGTH_LONG).show(); return
+        }
         try {
-            if (!wifiManager.startScan()) {
-                val last = wifiManager.scanResults.maxOfOrNull { it.level }
-                if (last != null) wifiDbm = last
-                updateReadings()
-            }
-        } catch (_: SecurityException) { }
+            val started = wifiManager.startScan()
+            if (!started) refreshWifi()
+            Toast.makeText(this, if (started) "Wi-Fi scan requested" else "Showing latest Android-allowed scan results", Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) { Toast.makeText(this, "Wi-Fi scan permission unavailable", Toast.LENGTH_SHORT).show() }
     }
-
-    private fun updateReadings() {
-        runOnUiThread {
-            magneticText.text = "MAGNETIC FIELD\n" + String.format(Locale.US, "%.1f µT", magnetic)
-            wifiText.text = "WI-FI SIGNAL\n" + if (wifiDbm <= -100) "No data" else "$wifiDbm dBm"
-            overlay.updateReadings(magnetic, wifiDbm)
+    private fun refreshWifi() {
+        try {
+            networks = wifiManager.scanResults.sortedByDescending { it.level }
+            val strongest = networks.firstOrNull()
+            wifiDbm = strongest?.level ?: -100
+            frequencyMhz = strongest?.frequency ?: 0
+        } catch (_: SecurityException) { networks = emptyList(); wifiDbm = -100; frequencyMhz = 0 }
+        updateMetrics()
+        renderNetworks()
+    }
+    private fun updateMetrics() {
+        if (!::signalValue.isInitialized) return
+        signalValue.text = "SIGNAL LEVEL\n" + if (wifiDbm > -100) "$wifiDbm dBm" else "No scan data"
+        frequencyValue.text = "CENTER FREQUENCY\n" + if (frequencyMhz > 0) "$frequencyMhz MHz" else "— MHz"
+        networkCount.text = "ACCESS POINTS\n" + networks.size + " found"
+        if (::overlay.isInitialized) overlay.updateReadings(magnetic, wifiDbm, frequencyMhz)
+    }
+    private fun renderNetworks() {
+        if (!::networkList.isInitialized) return
+        networkList.removeAllViews()
+        if (networks.isEmpty()) {
+            networkList.addView(TextView(this).apply {
+                text = "No scan results yet. Tap SCAN WI-FI. Android may throttle scans."
+                setTextColor(Color.rgb(150, 164, 183)); textSize = 11f; setPadding(2, 8, 2, 4)
+            }); return
+        }
+        networks.take(3).forEach { ap ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(this).apply {
+                text = ap.SSID.ifBlank { "Hidden network" }; setTextColor(Color.WHITE); textSize = 12f
+            }, LinearLayout.LayoutParams(0, 28, 1f))
+            row.addView(TextView(this).apply {
+                text = ap.frequency.toString() + " MHz  •  " + ap.level + " dBm"
+                setTextColor(Color.rgb(104, 199, 240)); textSize = 11f
+            })
+            networkList.addView(row)
         }
     }
-
-    private fun registerMagnetometer() {
-        sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
-        } ?: run { magneticText.text = "MAGNETIC FIELD\nUnavailable" }
+    private fun runLocalAiStatus() {
+        if (aiLoading) return
+        aiLoading = true; aiStatus.text = "LOCAL AI: loading offline model…"
+        Thread {
+            val engine = aiEnhancer ?: LocalAiEnhancer(this).also { aiEnhancer = it }
+            runOnUiThread {
+                aiLoading = false
+                aiStatus.text = if (engine.isReady()) "LOCAL AI: model loaded • offline inference ready" else "LOCAL AI: model unavailable; enhancement disabled"
+                Toast.makeText(this, aiStatus.text, Toast.LENGTH_LONG).show()
+            }
+        }.start()
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
             magnetic = FieldMath.magnitude(event.values[0], event.values[1], event.values[2])
-            updateReadings()
+            updateMetrics()
         }
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-    override fun onResume() { super.onResume(); registerMagnetometer() }
+    override fun onResume() {
+        super.onResume()
+        sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
     override fun onPause() { sensorManager.unregisterListener(this); super.onPause() }
     override fun onDestroy() {
         if (receiverRegistered) unregisterReceiver(wifiReceiver)
