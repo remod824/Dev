@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.app.AlertDialog
+import android.widget.ImageView
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -213,13 +217,40 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
     private fun runLocalAiStatus() {
         if (aiLoading) return
-        aiLoading = true; aiStatus.text = "LOCAL AI: loading offline model…"
+        if (!::overlay.isInitialized || overlay.width <= 0 || overlay.height <= 0) {
+            Toast.makeText(this, "Wave view is not ready", Toast.LENGTH_SHORT).show()
+            return
+        }
+        aiLoading = true
+        aiStatus.text = "LOCAL AI: running offline enhancement…"
         Thread {
-            val engine = aiEnhancer ?: LocalAiEnhancer(this).also { aiEnhancer = it }
+            val result = try {
+                val engine = aiEnhancer ?: LocalAiEnhancer(this).also { aiEnhancer = it }
+                if (!engine.isReady()) null else {
+                    val source = Bitmap.createBitmap(overlay.width, overlay.height, Bitmap.Config.ARGB_8888)
+                    overlay.draw(Canvas(source))
+                    engine.enhance(source)
+                }
+            } catch (e: Exception) { null }
             runOnUiThread {
                 aiLoading = false
-                aiStatus.text = if (engine.isReady()) "LOCAL AI: model loaded • offline inference ready" else "LOCAL AI: model unavailable; enhancement disabled"
-                Toast.makeText(this, aiStatus.text, Toast.LENGTH_LONG).show()
+                if (result == null) {
+                    aiStatus.text = "LOCAL AI: model unavailable or incompatible"
+                    Toast.makeText(this, "Offline model could not enhance this frame", Toast.LENGTH_LONG).show()
+                } else {
+                    aiStatus.text = "LOCAL AI: enhanced locally • original sensor values unchanged"
+                    val image = ImageView(this).apply {
+                        setImageBitmap(result)
+                        adjustViewBounds = true
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("FIELD VISION • LOCAL AI")
+                        .setMessage("Offline super-resolution of the rendered visualization. This does not add or infer RF measurements.")
+                        .setView(image)
+                        .setPositiveButton("CLOSE", null)
+                        .show()
+                }
             }
         }.start()
     }
