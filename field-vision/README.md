@@ -23,3 +23,5 @@ gradle --no-daemon testDebugUnitTest assembleDebug
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 Build pipeline updated: Android SDK packages are installed as separate quoted arguments.
+
+CI package setup adjusted for Android SDK action input format.
